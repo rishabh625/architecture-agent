@@ -32,7 +32,9 @@ func UploadToGCS(ctx context.Context, localPath, bucketName, objectName string) 
 			return "", fmt.Errorf("GOOGLE_CLOUD_PROJECT environment variable is required to create bucket")
 		}
 		// Create bucket (will fail if it exists but we couldn't check, or if permissions lack)
-		if createErr := bucket.Create(ctx, projectID, nil); createErr != nil {
+		if err := bucket.Create(ctx, projectID, &storage.BucketAttrs{
+			Location: "asia-south1",
+		}); err != nil {
 			// If creation fails because it already exists, that's fine
 			// Otherwise, return the original check error
 			return "", fmt.Errorf("GCS: failed to check/create bucket %s: %w", bucketName, err)
@@ -41,28 +43,34 @@ func UploadToGCS(ctx context.Context, localPath, bucketName, objectName string) 
 
 	f, err := os.Open(localPath)
 	if err != nil {
-		return "", fmt.Errorf("os.Open: %w", err)
+		log.Printf("GCS: failed to open local file %s: %v", localPath, err)
+		return "", err
 	}
 	defer f.Close()
 
 	wc := bucket.Object(objectName).NewWriter(ctx)
 	if _, err = io.Copy(wc, f); err != nil {
-		return "", fmt.Errorf("io.Copy: %w", err)
+		log.Printf("GCS: failed to copy data to bucket: %v", err)
+		return "", err
 	}
 	if err := wc.Close(); err != nil {
-		return "", fmt.Errorf("Writer.Close: %w", err)
+		log.Printf("GCS: failed to close writer: %v", err)
+		return "", err
 	}
 
+	log.Printf("GCS: upload successful")
 	return fmt.Sprintf("https://storage.googleapis.com/%s/%s", bucketName, objectName), nil
 }
 
 const targetSA = "crawler-runner@pathfinder-ai-web.iam.gserviceaccount.com"
 
-// GenerateSignedURL creates a V4 signed URL using the specified Service Account.
+// GenerateSignedURLV2 creates a V4 signed URL using the specified Service Account.
 func GenerateSignedURLV2(ctx context.Context, bucketName, objectName string, expirationHours int) (string, error) {
+	log.Printf("GCS: generating signed URL for %s/%s using SA %s", bucketName, objectName, targetSA)
 	// Initialize IAM Credentials client to handle remote signing
 	iamService, err := iamcredentials.NewService(ctx)
 	if err != nil {
+		log.Printf("GCS: iamcredentials.NewService failed: %v", err)
 		return "", fmt.Errorf("iamcredentials.NewService: %w", err)
 	}
 
@@ -75,6 +83,7 @@ func GenerateSignedURLV2(ctx context.Context, bucketName, objectName string, exp
 		// The SignBytes callback sends the string to Google's IAM API to be signed
 		// because the local environment doesn't have the private key.
 		SignBytes: func(payload []byte) ([]byte, error) {
+			log.Printf("GCS: SignBytes callback triggered for payload of size %d", len(payload))
 			name := fmt.Sprintf("projects/-/serviceAccounts/%s", targetSA)
 
 			rb := &iamcredentials.SignBlobRequest{
@@ -83,28 +92,29 @@ func GenerateSignedURLV2(ctx context.Context, bucketName, objectName string, exp
 
 			resp, err := iamService.Projects.ServiceAccounts.SignBlob(name, rb).Context(ctx).Do()
 			if err != nil {
+				log.Printf("GCS: IAM SignBlob API failed: %v", err)
 				return nil, fmt.Errorf("iam.SignBlob: %w", err)
 			}
 
 			// ✅ FIX: decode base64 → raw bytes
 			decoded, err := base64.StdEncoding.DecodeString(resp.SignedBlob)
 			if err != nil {
+				log.Printf("GCS: failed to decode signed blob: %v", err)
 				return nil, fmt.Errorf("decode error: %w", err)
 			}
 
+			log.Printf("GCS: SignBytes successful")
 			return decoded, nil
 		},
 	}
 
-	// storage.SignedURL is a package-level function that doesn't strictly
-	// require a storage.Client if you provide SignBytes.
 	u, err := storage.SignedURL(bucketName, objectName, opts)
-	log.Println("Signed URL: ", u)
 	if err != nil {
-		log.Println("Error in Signed URL: ", err)
+		log.Printf("GCS: storage.SignedURL failed: %v", err)
 		return "", fmt.Errorf("storage.SignedURL: %w", err)
 	}
 
+	log.Printf("GCS: signed URL generated: %s", u)
 	return u, nil
 }
 

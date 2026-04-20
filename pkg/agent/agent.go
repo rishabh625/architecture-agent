@@ -65,10 +65,12 @@ func NewAgent(ctx context.Context) (agent.Agent, error) {
 		if !ok {
 			return nil, fmt.Errorf("missing 'xml' argument")
 		}
+		log.Printf("Tool: parse_architecture_xml called with content length %d", len(xmlContent))
 		model, err := normalization.ParseXML(strings.NewReader(xmlContent))
 		if err != nil {
 			return nil, err
 		}
+		log.Printf("Tool: parse_architecture_xml success")
 		return model, nil
 	})
 	if err != nil {
@@ -79,7 +81,9 @@ func NewAgent(ctx context.Context) (agent.Agent, error) {
 		Name:        "run_logic_analysis",
 		Description: "Runs logical checks on a CAM model to identify gaps and score pillars.",
 	}, func(ctx tool.Context, args map[string]any) (any, error) {
+		log.Printf("Tool: run_logic_analysis called")
 		_ = analysis.NewEngine()
+		log.Printf("Tool: run_logic_analysis success")
 		return "Logical analysis performed. Findings integrated into report.", nil
 	})
 	if err != nil {
@@ -90,6 +94,7 @@ func NewAgent(ctx context.Context) (agent.Agent, error) {
 		Name:        "generate_report_pdf",
 		Description: "Generates a final Well-Architected review report as a PDF. Arguments: title (string), summary (string - detailed review text), pillars (map[string]string - pillar name to observation), gaps (list of strings - findings), image_path (string - optional path to diagram).",
 	}, func(ctx tool.Context, args map[string]any) (any, error) {
+		log.Printf("Tool: generate_report_pdf called with args: %v", args)
 		title, _ := args["title"].(string)
 		if title == "" {
 			title = "GCP Well-Architected Review"
@@ -121,18 +126,14 @@ func NewAgent(ctx context.Context) (agent.Agent, error) {
 
 		// Handle image path if provided
 		if img, ok := args["image_path"].(string); ok && img != "" {
-			// Resolve the path. 
+			// Resolve the path.
 			fileName := filepath.Base(img)
 			resolvedPath := filepath.Join("/tmp", fileName)
-			
-			// Debug: List all artifacts
-			if ctx.Artifacts() != nil {
-				list, _ := ctx.Artifacts().List(ctx)
-				if list != nil {
-					log.Printf("Available Artifacts: %v", list.FileNames)
-				}
-				
-				art, err := ctx.Artifacts().Load(ctx, fileName)
+
+			// Try to load from Artifacts API
+			artifacts := ctx.Artifacts()
+			if artifacts != nil {
+				art, err := artifacts.Load(ctx, fileName)
 				if err == nil && art != nil && art.Part != nil && art.Part.InlineData != nil {
 					// Save to /tmp for fpdf
 					err = os.WriteFile(resolvedPath, art.Part.InlineData.Data, 0644)
@@ -151,46 +152,49 @@ func NewAgent(ctx context.Context) (agent.Agent, error) {
 					log.Printf("Found image in local artifacts: %s", altPath)
 				}
 			}
-			
+
 			if data.ArchitectureImg == "" {
 				log.Printf("Warning: Could not find image %s in Artifacts or local filesystem", fileName)
 			}
 		}
 
 		outputPath := "/tmp/waf_report.pdf"
-		log.Printf("Generating PDF at %s...", outputPath)
-		err := reporting.GeneratePDF(data, outputPath)
-		if err != nil {
-			log.Printf("PDF Generation failed: %v", err)
-			return nil, fmt.Errorf("failed to generate PDF: %w", err)
+		log.Printf("Starting PDF generation for file: %s", outputPath)
+		if err := reporting.GeneratePDF(data, outputPath); err != nil {
+			log.Printf("PDF Generation Error: %v", err)
+			return nil, fmt.Errorf("failed to generate PDF: %v", err)
 		}
 
-		// Upload to GCS with timestamp
+		// Upload to GCS and get signed URL
 		bucketName := os.Getenv("WAF_REPORTS_BUCKET")
 		if bucketName == "" {
-			log.Printf("WAF_REPORTS_BUCKET not set")
-			return fmt.Sprintf("PDF report generated locally at %s, but WAF_REPORTS_BUCKET is not set for GCS upload.", outputPath), nil
+			log.Printf("WAF_REPORTS_BUCKET env var not set")
+			return nil, fmt.Errorf("WAF_REPORTS_BUCKET environment variable is not set")
 		}
 
-		timestamp := time.Now().Format("20060102-150405")
-		objectName := fmt.Sprintf("waf_report_%s.pdf", timestamp)
+		objectName := fmt.Sprintf("waf_report_%s.pdf", time.Now().Format("20060102-150405"))
+		log.Printf("Uploading PDF to GCS bucket %s as %s...", bucketName, objectName)
 
-		log.Printf("Uploading %s to bucket %s...", objectName, bucketName)
+		// 1. Upload
 		gcsURL, err := reporting.UploadToGCS(ctx, outputPath, bucketName, objectName)
 		if err != nil {
-			log.Printf("GCS Upload failed: %v", err)
-			return nil, fmt.Errorf("GCS Error: %w. Please ensure the bucket name is globally unique and your project has permissions to create buckets.", err)
+			log.Printf("GCS Upload Error: %v", err)
+			return nil, fmt.Errorf("GCS Upload Error: %v", err)
 		}
 
-		// Generate signed URL for 1 hour
+		// 2. Sign
 		log.Printf("Generating signed URL for %s...", objectName)
 		signedURL, err := reporting.GenerateSignedURLV2(ctx, bucketName, objectName, 1)
 		if err != nil {
 			log.Printf("Signed URL generation failed: %v, falling back to public URL", err)
 			signedURL = gcsURL
 		}
-		log.Printf("Report ready: %s", signedURL)
-		return fmt.Sprintf("PDF report generated and uploaded successfully. It is available for 1 hour at: %s", signedURL), nil
+		log.Printf("Tool: generate_report_pdf called with args: %v", args)
+		log.Printf("PDF report successfully generated: %s", signedURL)
+		return map[string]interface{}{
+			"message":  "PDF report generated and uploaded successfully",
+			"view_url": signedURL,
+		}, nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create pdf tool: %w", err)
@@ -235,12 +239,12 @@ func NewAgent(ctx context.Context) (agent.Agent, error) {
 				// Run in goroutine to avoid blocking the agent
 				go func() {
 					// We need a separate context since the callback context might be canceled
-					ctx := context.Background() 
+					ctx := context.Background()
 					for _, part := range userContent.Parts {
 						if part.FileData != nil {
 							uri := part.FileData.FileURI
 							fileName := filepath.Base(uri)
-							
+
 							if c.Artifacts() == nil {
 								continue
 							}

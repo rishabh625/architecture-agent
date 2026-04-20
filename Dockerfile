@@ -1,5 +1,5 @@
 # Use the official Golang image to create a build artifact.
-FROM golang:1.23-alpine AS builder
+FROM golang:1.25-alpine AS builder
 
 # Create and change to the app directory.
 WORKDIR /app
@@ -23,4 +23,4 @@ RUN apk add --no-cache ca-certificates
 COPY --from=builder /app/server /server
 
 # Run the web service on container startup.
-CMD ["/server"]
+CMD ["/server", "web", "api", "webui", "-api_server_address", "/api"]

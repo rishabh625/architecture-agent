@@ -1,0 +1,7 @@
+project_id            = "pathfinder-ai-web"
+region                = "asia-south1"
+service_name          = "waf-infra-agent"
+image                 = "gcr.io/pathfinder-ai-web/waf-infra-agent:latest"
+google_api_key        = "YOUR_GOOGLE_API_KEY"
+waf_reports_bucket    = "waf-agent-ai-web-r"
+service_account_email = "crawler-runner@pathfinder-ai-web.iam.gserviceaccount.com"

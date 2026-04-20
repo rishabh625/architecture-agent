@@ -21,18 +21,21 @@ func main() {
 	}
 
 	// 2. Configure and Launch
-	// ADK Launcher can serve the agent as an API.
-	// For Cloud Run, we want it to listen on the PORT environment variable.
 	config := &launcher.Config{
 		AgentLoader: agent.NewSingleLoader(myAgent),
 	}
 
 	l := full.NewLauncher()
-	// Execute the agent. The launcher handles HTTP serving when no command-line args are provided
-	// or when specifically configured.
-	// Cloud Run sets PORT environment variable.
-	log.Printf("Starting WAF Logic Engine...")
-	if err = l.Execute(ctx, config, os.Args[1:]); err != nil {
+
+	// On Cloud Run, we want to ensure the launcher starts the server modes.
+	// We use /api as the api_server_address to ensure relative path resolution in the browser.
+	args := os.Args[1:]
+	if len(args) == 0 {
+		args = []string{"web", "api", "webui", "-api_server_address", "/api"}
+	}
+
+	log.Printf("Starting WAF Logic Engine with args: %v", args)
+	if err = l.Execute(ctx, config, args); err != nil {
 		log.Fatalf("Run failed: %v", err)
 	}
 }

@@ -2,6 +2,7 @@ package reporting
 
 import (
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 
@@ -19,6 +20,7 @@ type ReportData struct {
 
 // GeneratePDF creates a Well-Architected report as a PDF file.
 func GeneratePDF(data ReportData, outputPath string) error {
+	log.Printf("GeneratePDF: starting for output %s", outputPath)
 	pdf := gofpdf.New("P", "mm", "A4", "")
 	pdf.AddPage()
 
@@ -29,10 +31,11 @@ func GeneratePDF(data ReportData, outputPath string) error {
 
 	// Architecture Image (if provided)
 	if data.ArchitectureImg != "" {
+		log.Printf("GeneratePDF: adding image %s", data.ArchitectureImg)
 		pdf.SetFont("Arial", "B", 14)
 		pdf.Cell(40, 10, "Architecture Diagram:")
 		pdf.Ln(10)
-		
+
 		// We'll try to fit the image
 		// Note: gofpdf requires the image format to be supported
 		pdf.ImageOptions(data.ArchitectureImg, 10, pdf.GetY(), 180, 0, false, gofpdf.ImageOptions{ImageType: "", ReadDpi: true}, 0, "")
@@ -41,6 +44,7 @@ func GeneratePDF(data ReportData, outputPath string) error {
 
 	// Detailed Summary & Suggestions
 	if data.DetailedSummary != "" {
+		log.Printf("GeneratePDF: adding summary")
 		pdf.Ln(5)
 		pdf.SetFont("Arial", "B", 16)
 		pdf.Cell(40, 10, "Detailed Summary & Suggestions:")
@@ -51,6 +55,7 @@ func GeneratePDF(data ReportData, outputPath string) error {
 	}
 
 	// Pillars
+	log.Printf("GeneratePDF: adding %d pillars", len(data.Pillars))
 	pdf.SetFont("Arial", "B", 16)
 	pdf.Cell(40, 10, "Well-Architected Pillar Reviews:")
 	pdf.Ln(10)
@@ -67,6 +72,7 @@ func GeneratePDF(data ReportData, outputPath string) error {
 
 	// Gaps
 	if len(data.Gaps) > 0 {
+		log.Printf("GeneratePDF: adding %d gaps", len(data.Gaps))
 		pdf.Ln(5)
 		pdf.SetFont("Arial", "B", 16)
 		pdf.Cell(40, 10, "Critical Findings & Gaps:")
@@ -81,8 +87,14 @@ func GeneratePDF(data ReportData, outputPath string) error {
 	// Ensure directory exists
 	dir := filepath.Dir(outputPath)
 	if err := os.MkdirAll(dir, 0755); err != nil {
+		log.Printf("GeneratePDF: MkdirAll failed: %v", err)
 		return err
 	}
 
-	return pdf.OutputFileAndClose(outputPath)
+	log.Printf("GeneratePDF: writing output to %s", outputPath)
+	err := pdf.OutputFileAndClose(outputPath)
+	if err != nil {
+		log.Printf("GeneratePDF: OutputFileAndClose failed: %v", err)
+	}
+	return err
 }
