@@ -15,6 +15,7 @@ type ReportData struct {
 	Pillars         map[string]string
 	Gaps            []string
 	ArchitectureImg string // Path to the architecture image, if any
+	ArchitectureURL string // Signed URL to the uploaded architecture (optional)
 }
 
 // GeneratePDF creates a Well-Architected report as a PDF file.
@@ -32,11 +33,23 @@ func GeneratePDF(data ReportData, outputPath string) error {
 		pdf.SetFont("Arial", "B", 14)
 		pdf.Cell(40, 10, "Architecture Diagram:")
 		pdf.Ln(10)
-		
+
 		// We'll try to fit the image
 		// Note: gofpdf requires the image format to be supported
 		pdf.ImageOptions(data.ArchitectureImg, 10, pdf.GetY(), 180, 0, false, gofpdf.ImageOptions{ImageType: "", ReadDpi: true}, 0, "")
 		pdf.Ln(100) // Space after image (approximate)
+	}
+
+	// If an Architecture URL is provided, include it in the PDF so readers can
+	// download the original uploaded diagram (signed URL expected).
+	if data.ArchitectureURL != "" {
+		pdf.SetFont("Arial", "B", 14)
+		pdf.Cell(40, 10, "Architecture Diagram (download):")
+		pdf.Ln(8)
+		pdf.SetFont("Arial", "", 10)
+		// Print the URL; users can copy it from the PDF viewer.
+		pdf.MultiCell(180, 5, data.ArchitectureURL, "", "", false)
+		pdf.Ln(6)
 	}
 
 	// Detailed Summary & Suggestions

@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"strings"
 	"time"
 
 	"cloud.google.com/go/storage"
@@ -145,4 +146,97 @@ func GenerateSignedURL(bucketName, objectName string, expiration int) (string, e
 	}
 
 	return u, nil
+}
+
+// DownloadFromGCS downloads an object from GCS to a local file path.
+func DownloadFromGCS(ctx context.Context, bucketName, objectName, destPath string) error {
+	client, err := storage.NewClient(ctx)
+	if err != nil {
+		return fmt.Errorf("storage.NewClient: %w", err)
+	}
+	defer client.Close()
+
+	rc, err := client.Bucket(bucketName).Object(objectName).NewReader(ctx)
+	if err != nil {
+		return fmt.Errorf("NewReader: %w", err)
+	}
+	defer rc.Close()
+
+	f, err := os.Create(destPath)
+	if err != nil {
+		return fmt.Errorf("os.Create: %w", err)
+	}
+	defer f.Close()
+
+	if _, err := io.Copy(f, rc); err != nil {
+		return fmt.Errorf("io.Copy: %w", err)
+	}
+	return nil
+}
+
+// FindLatestUploadedObject searches for objects under the "uploads/" prefix
+// that end with the provided filename and returns the most recently updated
+// object's name. Returns empty string if none found.
+func FindLatestUploadedObject(ctx context.Context, bucketName, fileName string) (string, error) {
+	client, err := storage.NewClient(ctx)
+	if err != nil {
+		return "", fmt.Errorf("storage.NewClient: %w", err)
+	}
+	defer client.Close()
+
+	query := &storage.Query{Prefix: "uploads/"}
+	it := client.Bucket(bucketName).Objects(ctx, query)
+
+	var latest string
+	var latestTime time.Time
+	for {
+		attrs, err := it.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return "", fmt.Errorf("object iteration failed: %w", err)
+		}
+
+		if strings.HasSuffix(attrs.Name, fileName) {
+			if attrs.Updated.After(latestTime) {
+				latestTime = attrs.Updated
+				latest = attrs.Name
+			}
+		}
+	}
+
+	return latest, nil
+}
+
+// UploadBytesToGCS uploads raw bytes to a GCS object and returns the public URL.
+// It does not require a local temporary file.
+func UploadBytesToGCS(ctx context.Context, data []byte, bucketName, objectName string) (string, error) {
+	client, err := storage.NewClient(ctx)
+	if err != nil {
+		return "", fmt.Errorf("storage.NewClient: %w", err)
+	}
+	defer client.Close()
+
+	// Ensure bucket exists similar to UploadToGCS
+	bucket := client.Bucket(bucketName)
+	if _, err := bucket.Attrs(ctx); err != nil {
+		projectID := os.Getenv("GOOGLE_CLOUD_PROJECT")
+		if projectID == "" {
+			return "", fmt.Errorf("GOOGLE_CLOUD_PROJECT environment variable is required to create bucket")
+		}
+		if createErr := bucket.Create(ctx, projectID, nil); createErr != nil {
+			return "", fmt.Errorf("GCS: failed to check/create bucket %s: %w", bucketName, err)
+		}
+	}
+
+	wc := bucket.Object(objectName).NewWriter(ctx)
+	if _, err := wc.Write(data); err != nil {
+		return "", fmt.Errorf("Writer.Write: %w", err)
+	}
+	if err := wc.Close(); err != nil {
+		return "", fmt.Errorf("Writer.Close: %w", err)
+	}
+
+	return fmt.Sprintf("https://storage.googleapis.com/%s/%s", bucketName, objectName), nil
 }
